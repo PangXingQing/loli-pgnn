@@ -1,0 +1,11 @@
+# 保持依赖列表精简，默认安装最新稳定版本
+torch
+torchvision
+pillow
+numpy
+matplotlib
+tqdm
+pandas
+piq
+scikit-image
+pyiqa
