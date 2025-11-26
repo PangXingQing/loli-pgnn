@@ -53,12 +53,12 @@ print("路径与基础配置完成。\n")
 # ===================== 实验配置开关 =====================
 
 # 1. 纯残差（Residual Only）
-# 2. 残差 + PINN（Residual + PINN）
+# 2. 残差 + PG（Residual + PG）
 # 3. 残差 + 物理主干（Residual + Physical Backbone）
-# 4. 残差 + 物理主干 + PINN（Full Model）
+# 4. 残差 + 物理主干 + PG（Full Model）
 
 USE_PHYSICAL_BACKBONE = False   # 是否使用物理主干（tone curve + chroma 分离）
-USE_PINN_LOSS = True          # 是否使用 PINN 物理约束损失
+USE_PG_LOSS = True          # 是否使用 PG 物理约束损失
 USE_PARAM_PRIOR = False         # 是否使用参数先验正则（仅当 USE_PHYSICAL_BACKBONE=True 时有效）
 
 
@@ -67,8 +67,8 @@ def get_experiment_name() -> str:
     if USE_PHYSICAL_BACKBONE:
         parts.append("Phys")
     parts.append("Res")
-    if USE_PINN_LOSS:
-        parts.append("PINN")
+    if USE_PG_LOSS:
+        parts.append("PG")
     return "+".join(parts) if parts else "Baseline"
 
 
@@ -79,7 +79,7 @@ EXPERIMENT_NAME = get_experiment_name()
 
 SEED = 42
 
-TRAIN_SAMPLE_LIMIT = 2000 # 限制训练样本数，None 表示使用全部
+TRAIN_SAMPLE_LIMIT = 1 # 限制训练样本数，None 表示使用全部
 IMAGE_SIZE = 128
 
 BATCH_SIZE = 96
@@ -91,8 +91,8 @@ BASE_CHANNELS = 32
 LR = 5e-4
 FINETUNE_LR = 1e-4
 
-EPOCHS = 200          # 主训练 epoch 数
-FINETUNE_EPOCHS = 50 # 微调 epoch 数
+EPOCHS = 1          # 主训练 epoch 数
+FINETUNE_EPOCHS = 1 # 微调 epoch 数
 
 RES_SCALE = 0.5
 TONE_HIDDEN = 64
@@ -110,7 +110,7 @@ GRAY_THRESHOLD = 0.08
 GREEN_MARGIN = 0.01
 
 W_MSE = 1.0
-W_PINN = 0.5 if USE_PINN_LOSS else 0.0
+W_PG = 0.5 if USE_PG_LOSS else 0.0
 W_PARAM_PRIOR = 0.05 if (USE_PHYSICAL_BACKBONE and USE_PARAM_PRIOR) else 0.0
 W_COLOR = 0.3      # 全局颜色均衡损失权重
 W_CHROMA = 0.12    # 色度一致性损失权重
@@ -523,7 +523,7 @@ def main():
         epoch_start = time.perf_counter()
         model.train()
 
-        total_loss_sum = mse_sum = pinn_sum = prior_sum = color_sum = 0.0
+        total_loss_sum = mse_sum = pg_sum = prior_sum = color_sum = 0.0
         chroma_sum = gray_sum = green_sum = lum_sum = 0.0
         gamma_track = k_track = 0.0
         batch_count = 0
@@ -537,8 +537,8 @@ def main():
             y_pred, base_rgb, y_pred_lin, y_phy, gamma, k = model(xb)
 
             l_mse = loss_mse(y_pred, yb)
-            l_pinn = (F.l1_loss(luminance(y_pred_lin), y_phy)
-                      if USE_PINN_LOSS else torch.tensor(0.0, device=device))
+            l_pg = (F.l1_loss(luminance(y_pred_lin), y_phy)
+                      if USE_PG_LOSS else torch.tensor(0.0, device=device))
             l_prior = (loss_param_prior(gamma, k)
                        if (USE_PHYSICAL_BACKBONE and USE_PARAM_PRIOR)
                        else torch.tensor(0.0, device=device))
@@ -555,7 +555,7 @@ def main():
 
             loss = (
                 W_MSE * l_mse
-                + W_PINN * l_pinn
+                + W_PG * l_pg
                 + W_PARAM_PRIOR * l_prior
                 + W_COLOR * l_color
                 + W_CHROMA * l_chroma
@@ -575,7 +575,7 @@ def main():
             bs = xb.size(0)
             total_loss_sum += loss.item() * bs
             mse_sum += l_mse.item() * bs
-            pinn_sum += l_pinn.item() * bs
+            pg_sum += l_pg.item() * bs
             prior_sum += l_prior.item() * bs
             color_sum += l_color.item() * bs
             chroma_sum += l_chroma.item() * bs
@@ -609,8 +609,8 @@ def main():
                 f"Total: {avg_total:.6f} | "
                 f"MSE: {mse_sum / batch_count:.6f}"
             )
-            if USE_PINN_LOSS:
-                msg += f" | PINN: {pinn_sum / batch_count:.6f}"
+            if USE_PG_LOSS:
+                msg += f" | PG: {pg_sum / batch_count:.6f}"
             if USE_PHYSICAL_BACKBONE and USE_PARAM_PRIOR:
                 msg += f" | Prior: {prior_sum / batch_count:.6f}"
             if W_COLOR > 0.0:
@@ -657,7 +657,7 @@ def main():
             ft_epoch_start = time.perf_counter()
             model.train()
 
-            total_loss_sum = mse_sum = pinn_sum = prior_sum = color_sum = 0.0
+            total_loss_sum = mse_sum = pg_sum = prior_sum = color_sum = 0.0
             chroma_sum = gray_sum = green_sum = lum_sum = 0.0
             gamma_track = k_track = 0.0
             batch_count = 0
@@ -671,8 +671,8 @@ def main():
                 y_pred, base_rgb, y_pred_lin, y_phy, gamma, k = model(xb)
 
                 l_mse = loss_mse(y_pred, yb)
-                l_pinn = (F.l1_loss(luminance(y_pred_lin), y_phy)
-                          if USE_PINN_LOSS else torch.tensor(0.0, device=device))
+                l_pg = (F.l1_loss(luminance(y_pred_lin), y_phy)
+                          if USE_PG_LOSS else torch.tensor(0.0, device=device))
                 l_prior = (loss_param_prior(gamma, k)
                            if (USE_PHYSICAL_BACKBONE and USE_PARAM_PRIOR)
                            else torch.tensor(0.0, device=device))
@@ -689,7 +689,7 @@ def main():
 
                 loss = (
                     W_MSE * l_mse
-                    + W_PINN * l_pinn
+                    + W_PG * l_pg
                     + W_PARAM_PRIOR * l_prior
                     + W_COLOR * l_color
                     + W_CHROMA * l_chroma
@@ -708,7 +708,7 @@ def main():
                 bs = xb.size(0)
                 total_loss_sum += loss.item() * bs
                 mse_sum += l_mse.item() * bs
-                pinn_sum += l_pinn.item() * bs
+                pg_sum += l_pg.item() * bs
                 prior_sum += l_prior.item() * bs
                 color_sum += l_color.item() * bs
                 chroma_sum += l_chroma.item() * bs
@@ -742,8 +742,8 @@ def main():
                     f"Total: {avg_total:.6f} | "
                     f"MSE: {mse_sum / batch_count:.6f}"
                 )
-                if USE_PINN_LOSS:
-                    msg += f" | PINN: {pinn_sum / batch_count:.6f}"
+                if USE_PG_LOSS:
+                    msg += f" | PG: {pg_sum / batch_count:.6f}"
                 if USE_PHYSICAL_BACKBONE and USE_PARAM_PRIOR:
                     msg += f" | Prior: {prior_sum / batch_count:.6f}"
                 if W_COLOR > 0.0:
